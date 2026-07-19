@@ -1,3 +1,244 @@
-<html>
-hi
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>미니 마인크래프트</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #87CEEB; font-family: sans-serif; }
+  #crosshair {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 6px; height: 6px; background: white; border-radius: 50%;
+    box-shadow: 0 0 3px black; pointer-events: none; z-index: 10;
+  }
+  #info {
+    position: fixed; top: 10px; left: 10px; color: white; background: rgba(0,0,0,0.5);
+    padding: 10px 14px; border-radius: 8px; font-size: 14px; line-height: 1.6; z-index: 10;
+  }
+  #blocker {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.7); color: white;
+    display: flex; align-items: center; justify-content: center; flex-direction: column;
+    cursor: pointer; z-index: 20; text-align: center;
+  }
+  #blocker h1 { margin-bottom: 10px; }
+  #hotbar {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; z-index: 10;
+  }
+  .slot {
+    width: 44px; height: 44px; border: 2px solid #333; background: rgba(255,255,255,0.15);
+    display: flex; align-items: center; justify-content: center; border-radius: 4px;
+  }
+  .slot.active { border-color: #fff; box-shadow: 0 0 6px #fff; }
+  .swatch { width: 26px; height: 26px; border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<div id="blocker">
+  <h1>미니 마인크래프트</h1>
+  <p>클릭해서 시작하기<br>
+  WASD 이동 · 스페이스 점프 · 마우스로 시점 회전<br>
+  좌클릭: 블록 파괴 · 우클릭: 블록 설치 · 1~4: 블록 선택</p>
+</div>
+
+<div id="crosshair"></div>
+<div id="info">이동: W A S D · 점프: Space<br>파괴: 좌클릭 · 설치: 우클릭</div>
+<div id="hotbar">
+  <div class="slot active" data-i="0"><div class="swatch" style="background:#4CAF50"></div></div>
+  <div class="slot" data-i="1"><div class="swatch" style="background:#8B5A2B"></div></div>
+  <div class="slot" data-i="2"><div class="swatch" style="background:#9E9E9E"></div></div>
+  <div class="slot" data-i="3"><div class="swatch" style="background:#D2B48C"></div></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ----- 기본 세팅 -----
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87CEEB);
+scene.fog = new THREE.Fog(0x87CEEB, 30, 90);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(8, 12, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.1);
+scene.add(hemiLight);
+const sunLight = new THREE.DirectionalLight(0xffffff, 0.8);
+sunLight.position.set(50, 80, 30);
+scene.add(sunLight);
+
+// ----- 블록 종류 -----
+const blockColors = [0x4CAF50, 0x8B5A2B, 0x9E9E9E, 0xD2B48C]; // 잔디, 흙, 돌, 모래
+let currentBlock = 0;
+
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+
+const blocks = new Map(); // key "x,y,z" -> mesh
+function key(x,y,z){ return x+","+y+","+z; }
+
+function addBlock(x, y, z, colorIndex, isTerrain=false){
+  const k = key(x,y,z);
+  if (blocks.has(k)) return;
+  const mat = new THREE.MeshLambertMaterial({ color: blockColors[colorIndex] });
+  const mesh = new THREE.Mesh(boxGeo, mat);
+  mesh.position.set(x, y, z);
+  const edges = new THREE.LineSegments(edgesGeo, new THREE.LineBasicMaterial({ color: 0x000000, transparent:true, opacity:0.15 }));
+  mesh.add(edges);
+  mesh.userData.isTerrain = isTerrain;
+  scene.add(mesh);
+  blocks.set(k, mesh);
+}
+
+function removeBlock(mesh){
+  const k = key(mesh.position.x, mesh.position.y, mesh.position.z);
+  blocks.delete(k);
+  scene.remove(mesh);
+}
+
+// ----- 지형 생성 (평평한 잔디밭 + 약간의 언덕) -----
+const SIZE = 16;
+for (let x = -SIZE; x <= SIZE; x++){
+  for (let z = -SIZE; z <= SIZE; z++){
+    const h = Math.round(Math.sin(x/6) * Math.cos(z/6) * 1.5);
+    for (let y = -3; y <= h; y++){
+      const isTop = (y === h);
+      addBlock(x, y, z, isTop ? 0 : 1, true);
+    }
+  }
+}
+
+// ----- 포인터 락 컨트롤 (직접 구현) -----
+const blocker = document.getElementById('blocker');
+let yaw = 0, pitch = 0;
+let locked = false;
+
+blocker.addEventListener('click', () => {
+  document.body.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === document.body;
+  blocker.style.display = locked ? 'none' : 'flex';
+});
+document.addEventListener('mousemove', (e) => {
+  if (!locked) return;
+  yaw -= e.movementX * 0.0022;
+  pitch -= e.movementY * 0.0022;
+  pitch = Math.max(-Math.PI/2 + 0.01, Math.min(Math.PI/2 - 0.01, pitch));
+});
+
+// ----- 이동 -----
+const keys = {};
+document.addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (e.code >= 'Digit1' && e.code <= 'Digit4'){
+    currentBlock = parseInt(e.code.slice(-1)) - 1;
+    document.querySelectorAll('.slot').forEach(s => s.classList.remove('active'));
+    document.querySelector('.slot[data-i="'+currentBlock+'"]').classList.add('active');
+  }
+});
+document.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+let velocityY = 0;
+let onGround = false;
+const playerHeight = 1.7;
+const playerRadius = 0.3;
+
+function getGroundHeight(x, z){
+  let maxY = -100;
+  for (const mesh of blocks.values()){
+    const dx = Math.abs(mesh.position.x - x);
+    const dz = Math.abs(mesh.position.z - z);
+    if (dx < 0.5 && dz < 0.5){
+      if (mesh.position.y > maxY) maxY = mesh.position.y;
+    }
+  }
+  return maxY;
+}
+
+function updateMovement(delta){
+  const speed = 5.5;
+  const dir = new THREE.Vector3();
+  const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const right = new THREE.Vector3(Math.sin(yaw + Math.PI/2), 0, Math.cos(yaw + Math.PI/2));
+
+  if (keys['KeyW']) dir.add(forward);
+  if (keys['KeyS']) dir.sub(forward);
+  if (keys['KeyD']) dir.sub(right);
+  if (keys['KeyA']) dir.add(right);
+
+  if (dir.lengthSq() > 0){
+    dir.normalize().multiplyScalar(speed * delta);
+    camera.position.x += dir.x;
+    camera.position.z += dir.z;
+  }
+
+  // 중력
+  velocityY -= 20 * delta;
+  camera.position.y += velocityY * delta;
+
+  const groundY = getGroundHeight(camera.position.x, camera.position.z) + 1 + playerHeight;
+  if (camera.position.y <= groundY){
+    camera.position.y = groundY;
+    velocityY = 0;
+    onGround = true;
+  } else {
+    onGround = false;
+  }
+
+  if (keys['Space'] && onGround){
+    velocityY = 8;
+  }
+
+  const euler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
+  camera.quaternion.setFromEuler(euler);
+}
+
+// ----- 블록 파괴/설치 (레이캐스팅) -----
+const raycaster = new THREE.Raycaster();
+raycaster.far = 8;
+
+function castRay(){
+  raycaster.set(camera.position, camera.getWorldDirection(new THREE.Vector3()));
+  const objects = Array.from(blocks.values());
+  const hits = raycaster.intersectObjects(objects);
+  return hits.length ? hits[0] : null;
+}
+
+document.addEventListener('mousedown', (e) => {
+  if (!locked) return;
+  const hit = castRay();
+  if (!hit) return;
+
+  if (e.button === 0){ // 좌클릭: 파괴
+    removeBlock(hit.object);
+  } else if (e.button === 2){ // 우클릭: 설치
+    const normal = hit.face.normal.clone();
+    const pos = hit.object.position.clone().add(normal);
+    addBlock(pos.x, pos.y, pos.z, currentBlock);
+  }
+});
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ----- 반응형 -----
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ----- 메인 루프 -----
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.05);
+  if (locked) updateMovement(delta);
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
 </html>
